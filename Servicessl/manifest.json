@@ -1,6 +1,13 @@
 {
- "id": "servicessl", "type": "mod", "name": "Namingo SSL",
- "description": "SSL subscriptions and ACME account provisioning for customer-managed certificate automation",
- "icon_url": "icon.svg", "version": "2.0.0", "minimum_fossbilling_version": "0.8.8",
- "author": "Namingo", "author_url": "https://namingo.org/"
+    "id": "servicessl",
+    "type": "mod",
+    "name": "SSL Certificates",
+    "description": "Issue Let's Encrypt certificates for active DNS Hosting customers.",
+    "version": "0.1.0",
+    "minimum_fossbilling_version": "0.8.9",
+    "icon_url": "icon.svg",
+    "maximum_fossbilling_version": "0.8.9",
+    "license": "Apache-2.0",
+    "author": "Namingo",
+    "author_url": "https://namingo.org/"
 }

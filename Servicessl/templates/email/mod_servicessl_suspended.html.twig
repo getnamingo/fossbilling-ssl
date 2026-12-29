@@ -1,2 +1,6 @@
-{% block subject %}SSL subscription suspended{% endblock %}
-{% block content %}<p>Hello {{ c.first_name }},</p><p>Your SSL subscription has been suspended. Managed issuer coverage cannot issue new certificates while suspended.</p><p>{{ order.title }}</p>{% endblock %}
+{% block subject %}{{ order.title }} · Service suspended{% endblock %}
+{% block content %}
+<p>Hello {{ c.first_name }},</p>
+<p>Your SSL service for <strong>{{ order.title }}</strong> has been suspended.</p>
+<p>New requests are disabled. Existing certificates remain valid until they expire or are revoked.</p>
+{% endblock %}

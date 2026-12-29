@@ -1,64 +1,162 @@
-{% set ssl_role = 'client' %}
-{% set service = client.order_service({id: order.id})|default({}) %}
-{% if service %}
-<div class="card mb-4"><div class="card-body">
-    <h2>{{ 'SSL subscription'|trans }} — {{ service.domain_name }}</h2>
-    <p>{{ 'Covered domains'|trans }}: <strong>{{ service.domains|join(', ') }}</strong></p>
-    <p>{{ 'Issuer'|trans }}: {{ service.issuer_label }} · {{ 'Provisioning status'|trans }}: <strong>{{ service.status }}</strong></p>
-    {% if service.coverage_expires_at %}<p>{{ 'Coverage expires'|trans }}: {{ service.coverage_expires_at }}</p>{% endif %}
-    {% if service.emulated %}<div class="alert alert-warning">{{ 'Simulation only. This endpoint and its credentials cannot issue certificates.'|trans }}</div>
-    {% elseif service.environment == 'staging' %}<div class="alert alert-warning">{{ 'Testing environment: certificates are not trusted by browsers.'|trans }}</div>{% endif %}
-    {% if not service.managed %}<p>{{ 'This subscription covers your SSL management service. Let’s Encrypt remains publicly available independently of your subscription.'|trans }}</p>{% endif %}
-    {% if service.last_error %}<div class="alert alert-warning">{{ service.last_error }}</div>{% endif %}
-    {% if service.pending_action %}<p>{{ 'Provisioning is pending. Contact support if it does not complete.'|trans }}</p>{% endif %}
-    {% if service.directory_url %}<p>{{ 'ACME directory'|trans }}: <code class="text-break">{{ service.directory_url }}</code></p>{% endif %}
-    <p>{{ 'Your server tool registers an ACME account, validates domain ownership, installs certificates and renews them while coverage is active. Your private keys stay on your server.'|trans }}</p>
-    {% if order.status == 'active' and service.remote_state == 'active' and not service.pending_action %}
-    <form class="d-inline-block mb-2" action="{{ 'servicessl/handoff'|api_url(role=ssl_role) }}" {{ fb_api_form({callback: 'namingoSslDownloadSetup'}) }}>
-        <input type="hidden" name="order_id" value="{{ order.id }}"><button class="btn btn-primary" type="submit">{{ 'Download ACME setup'|trans }}</button>
-    </form>
-    <form class="d-inline-block mb-2" action="{{ 'servicessl/pairing'|api_url(role=ssl_role) }}" {{ fb_api_form({callback: 'namingoSslPairing'}) }}>
-        <input type="hidden" name="order_id" value="{{ order.id }}"><button class="btn btn-outline-primary" type="submit">{{ 'Create or replace tool pairing token'|trans }}</button>
-    </form>
-    <p>{{ 'The setup file may contain secret account credentials. Store it on your server with permissions 0600. The customer tool will be provided separately.'|trans }}</p>
-    {% else %}<div class="alert alert-info">{{ 'ACME setup requires an active subscription and successful issuer provisioning.'|trans }}</div>{% endif %}
-    {% if service.pairing_enabled %}
-    <form class="d-inline-block mb-2" action="{{ 'servicessl/revoke_pairing'|api_url(role=ssl_role) }}" {{ fb_api_form({reload: true}) }}>
-        <input type="hidden" name="order_id" value="{{ order.id }}"><button class="btn btn-outline-danger" type="submit">{{ 'Revoke tool pairing token'|trans }}</button>
-    </form>
+{% set busy = service.phase in ['queued','working'] %}
+<section class="card mt-4" id="ssl-panel" data-order="{{ order.id }}" data-domain="{{ service.domain_name|e('html_attr') }}" data-wildcard="{{ service.wildcard ? '1' : '0' }}">
+  <div class="card-body p-4">
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center">
+      <h2 class="h4 mb-0">{{ service.domain_name }}</h2>
+      {% if service.has_certificate %}
+        <span class="badge {{ service.staging or service.valid_until <= 'now'|date('U') ? 'text-bg-warning' : 'text-bg-success' }}">
+        {{ service.staging ? 'Test certificate'|trans : 'Certificate'|trans }} · {{ service.valid_until <= 'now'|date('U') ? 'Expired'|trans : 'Expires'|trans }} {{ service.valid_until|date('d M Y') }}</span>
+      {% endif %}
+    </div>
+    {% if service.wildcard %}<p class="text-secondary mt-1 mb-0">*.{{ service.domain_name }}</p>{% endif %}
+    {% if service.has_certificate %}
+      {% if service.staging %}<p class="alert alert-warning mt-3">{{ 'This staging certificate is for testing only. Browsers will not trust it.'|trans }}</p>{% endif %}
+      <div class="d-flex gap-2 flex-wrap my-3">
+        <button type="button" class="btn btn-primary" data-part="fullchain">{{ 'Download full chain'|trans }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-part="certificate">{{ 'Certificate only'|trans }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-part="chain">{{ 'CA chain'|trans }}</button>
+      </div>
+      <p class="form-text">{{ 'Install the full chain with the matching private key on your server.'|trans }}</p>
     {% endif %}
-    <form class="d-inline-block mb-2" action="{{ 'servicessl/refresh'|api_url(role=ssl_role) }}" {{ fb_api_form({reload: true}) }}>
-        <input type="hidden" name="order_id" value="{{ order.id }}"><button class="btn btn-outline-secondary" type="submit">{{ 'Refresh subscription'|trans }}</button>
-    </form>
-    {% if ssl_role == 'admin' %}
-    <form class="d-inline-block mb-2" action="{{ 'servicessl/retry'|api_url(role=ssl_role) }}" {{ fb_api_form({reload: true}) }}>
-        <input type="hidden" name="order_id" value="{{ order.id }}"><button class="btn btn-outline-primary" type="submit">{{ 'Retry issuer synchronization'|trans }}</button>
-    </form>
-    <p>{{ 'For any failed lifecycle action, retry the normal billing order action so order status and expiry are updated.'|trans }}</p>
+    <div data-feedback class="alert alert-danger mt-3" role="alert" hidden></div>
+    {% if busy %}
+      <div class="d-flex align-items-center gap-3 mt-4" role="status">
+        <span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span>
+        <div><strong>{{ service.phase == 'queued' ? 'Waiting for the issuance worker'|trans : 'Validating DNS and issuing your certificate'|trans }}</strong>
+        <div class="form-text">{{ 'This can take several minutes. You can close this page and return later.'|trans }}</div></div>
+      </div>
+    {% else %}
+      {% if service.message %}<div class="alert alert-warning mt-3">{{ service.message }}</div>{% endif %}
+      {% if service.has_certificate %}<details class="mt-4"><summary class="fw-semibold">{{ 'Request a replacement certificate'|trans }}</summary>
+      <p class="form-text">{{ 'A successful request replaces the downloads above. Keep your current files until you have installed the new certificate.'|trans }}</p>{% endif %}
+      <fieldset class="mt-4">
+        <legend class="h5 mb-3">{{ 'Certificate signing request'|trans }}</legend>
+        <div class="row g-2">
+          <div class="col-md-6"><label class="border rounded p-3 w-100 h-100">
+            <input type="radio" name="ssl-mode" value="generate" checked class="form-check-input me-1">
+            <strong>{{ 'Generate in this browser'|trans }}</strong>
+            <span class="d-block form-text">{{ 'Create an RSA key and CSR here. Only the CSR is sent.'|trans }}</span>
+          </label></div>
+          <div class="col-md-6"><label class="border rounded p-3 w-100 h-100">
+            <input type="radio" name="ssl-mode" value="upload" class="form-check-input me-1">
+            <strong>{{ 'Upload my CSR'|trans }}</strong>
+            <span class="d-block form-text">{{ 'Use the private key you already have on your server.'|trans }}</span>
+          </label></div>
+        </div>
+        <div data-generate class="mt-3">
+          <button type="button" class="btn btn-outline-primary" data-create>{{ 'Generate key and CSR'|trans }}</button>
+          <div data-save hidden>
+            <button type="button" class="btn btn-outline-primary" data-key>{{ 'Download private key'|trans }}</button>
+            <button type="button" class="btn btn-link" data-csr>{{ 'Download CSR'|trans }}</button>
+            <p class="form-text">{{ 'Save the key securely. It cannot be recovered after you leave this page.'|trans }}</p>
+            <label class="form-check"><input class="form-check-input" data-confirm type="checkbox" disabled> {{ 'I saved my private key.'|trans }}</label>
+          </div>
+        </div>
+        <div data-upload hidden class="mt-3">
+          <label class="form-label" for="ssl-file">{{ 'PEM request (.csr or .pem), up to 16 KiB'|trans }}</label>
+          <input type="file" id="ssl-file" accept=".csr,.pem" class="form-control">
+          <p class="form-text">{{ 'Include exactly these DNS names in the subject alternative names field'|trans }} — {{ service.domain_name }}{% if service.wildcard %}, *.{{ service.domain_name }}{% endif %}. {{ 'The CSR is removed after processing.'|trans }}</p>
+        </div>
+        <button type="button" class="btn btn-primary mt-3" data-issue disabled>{{ 'Request certificate'|trans }}</button>
+      </fieldset>
+      {% if service.has_certificate %}</details>{% endif %}
     {% endif %}
-    <div id="namingo-ssl-pairing" class="mt-3" hidden><pre class="border p-3 text-break"></pre></div>
-    {% if service.legacy_certificates %}
-    <h3>{{ 'Certificates from the previous module'|trans }}</h3>
-    <p>{{ 'These historical certificates remain downloadable. Manage certificate renewal and revocation with your ACME client.'|trans }}</p>
-    {% for certificate in service.legacy_certificates %}
-    <form class="mb-2" action="{{ 'servicessl/download'|api_url(role=ssl_role) }}" {{ fb_api_form({callback: 'namingoSslDownloadPem'}) }}>
-        <input type="hidden" name="order_id" value="{{ order.id }}"><input type="hidden" name="certificate_id" value="{{ certificate.id }}">
-        <input type="hidden" name="format" value="fullchain"><span>{{ certificate.expires_at }} UTC </span><button class="btn btn-outline-primary btn-sm" type="submit">{{ 'Download PEM'|trans }}</button>
-    </form>
-    {% endfor %}
-    {% endif %}
-</div></div>
+  </div>
+</section>
 <script>
-function namingoSslSave(filename, contents, mime) {
-    const url = URL.createObjectURL(new Blob([contents], {type: mime}));
-    const link = document.createElement('a'); link.href = url; link.download = filename;
-    document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+(() => {
+'use strict';
+const root = document.getElementById('ssl-panel');
+const find = selector => root.querySelector(selector);
+const {order, domain, wildcard} = root.dataset;
+const names = wildcard === '1' ? [domain, '*.' + domain] : [domain];
+const feedback = find('[data-feedback]');
+function showError(error) {
+    feedback.textContent = error.message || 'Request failed. Please try again.';
+    feedback.hidden = false;
 }
-function namingoSslDownloadSetup(result) { namingoSslSave(result.filename, JSON.stringify(result.config, null, 2) + '\n', 'application/json'); }
-function namingoSslDownloadPem(result) { namingoSslSave(result.filename, result.pem, 'application/x-pem-file'); }
-function namingoSslPairing(result) {
-    const box = document.getElementById('namingo-ssl-pairing'); box.hidden = false;
-    box.querySelector('pre').textContent = JSON.stringify(result, null, 2);
+function save(name, value) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([value], {type:'application/octet-stream'}));
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
+function send(method, data, ok, fail) {
+    FOSSBilling.api.client.post('servicessl/' + method, data, ok, fail);
+}
+root.querySelectorAll('[data-part]').forEach(button => button.onclick = () =>
+    send('download', {order_id:order, part:button.dataset.part}, file => save(file.filename, file.pem), showError));
+if (!find('[data-issue]')) {
+    setTimeout(() => location.reload(), 20000);
+    return;
+}
+
+// Encode the fixed PKCS#10 structure. Web Crypto performs all key and signing operations.
+async function generateCSR(names) {
+    const bytes = (...parts) => new Uint8Array(parts.flatMap(part => Array.from(part)));
+    const text = s => new TextEncoder().encode(s);
+    const der = (tag, ...parts) => {
+        const body = bytes(...parts), n = body.length;
+        return bytes([tag], n < 128 ? [n] : n < 256 ? [129,n] : [130,n >> 8,n & 255], body);
+    };
+    const seq = (...v) => der(48, ...v);
+    const oid = (...v) => der(6, v);
+    const pem = (type, data) => '-----BEGIN ' + type + '-----\n' +
+        btoa(String.fromCharCode(...new Uint8Array(data))).match(/.{1,64}/g).join('\n') +
+        '\n-----END ' + type + '-----\n';
+    const alg = 'RSASSA-PKCS1-v1_5';
+    const keys = await crypto.subtle.generateKey({name:alg, modulusLength:3072,
+        publicExponent:new Uint8Array([1,0,1]), hash:'SHA-256'}, true, ['sign','verify']);
+    const pub = new Uint8Array(await crypto.subtle.exportKey('spki',keys.publicKey));
+    const subject = names[0].length <= 64 ? seq(der(49,seq(oid(85,4,3),der(12,text(names[0]))))) : seq();
+    const san = seq(oid(85,29,17),der(4,seq(...names.map(name => der(130,text(name))))));
+    const attrs = der(160,seq(oid(42,134,72,134,247,13,1,9,14),der(49,seq(san))));
+    const info = seq(der(2,[0]),subject,pub,attrs);
+    const sig = new Uint8Array(await crypto.subtle.sign(alg,keys.privateKey,info));
+    const csr = seq(info,seq(oid(42,134,72,134,247,13,1,1,11),der(5)),der(3,[0],sig));
+    return {csr:pem('CERTIFICATE REQUEST',csr), key:pem('PRIVATE KEY',await crypto.subtle.exportKey('pkcs8',keys.privateKey))};
+}
+const generate = find('[data-generate]'), upload = find('[data-upload]'), file = find('#ssl-file');
+const confirm = find('[data-confirm]'), create = find('[data-create]'), issue = find('[data-issue]');
+let material, submitting = false;
+function update() {
+    const own = find('input[name="ssl-mode"]:checked').value === 'upload';
+    generate.hidden = own;
+    upload.hidden = !own;
+    issue.disabled = submitting || (own ? !file.files.length : !(material && confirm.checked));
+}
+root.querySelectorAll('input').forEach(input => input.onchange = update);
+create.onclick = async () => {
+    feedback.hidden = true;
+    create.disabled = true;
+    try {
+        if (!window.isSecureContext || !crypto.subtle) throw Error('Use HTTPS or upload a CSR from your server.');
+        material = await generateCSR(names);
+        create.hidden = true;
+        find('[data-save]').hidden = false;
+    } catch (e) { showError(e); create.disabled = false; }
+};
+find('[data-key]').onclick = () => { save(domain+'.key', material.key); confirm.disabled = false; };
+find('[data-csr]').onclick = () => save(domain+'.csr', material.csr);
+issue.onclick = async () => {
+    if (issue.disabled) return;
+    feedback.hidden = true;
+    submitting = true;
+    update();
+    const fail = e => { submitting = false; update(); showError(e); };
+    try {
+        const request = upload.hidden ? new Blob([material.csr]) : file.files[0];
+        if (!request || request.size > 16384 || !/^-----BEGIN CERTIFICATE REQUEST-----\s+[A-Za-z0-9+/=\r\n]+\s+-----END CERTIFICATE REQUEST-----$/.test((await request.text()).trim()))
+            throw Error('Choose a PEM CSR up to 16 KiB. Do not select a private key.');
+        const data = new FormData();
+        data.append('order_id',order);
+        data.append('csr',request,'request.csr');
+        send('issue',data,() => { material = null; location.reload(); },fail);
+    } catch (e) { fail(e); }
+};
+update();
+})();
 </script>
-{% endif %}

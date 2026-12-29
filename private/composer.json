@@ -1,0 +1,31 @@
+{
+    "name": "namingo/fossbilling-ssl-worker",
+    "type": "project",
+    "description": "Private certificate issuer for FOSSBilling 0.8.9",
+    "license": "Apache-2.0",
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/blendbyte/coyotecert.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/getnamingo/cardo-dns.git"
+        }
+    ],
+    "require": {
+        "php": "^8.3",
+        "ext-curl": "*",
+        "ext-openssl": "*",
+        "ext-pdo_mysql": "*",
+        "ext-pdo_sqlite": "*",
+        "blendbyte/coyotecert": "dev-main#04e96b35bb81d5029f189833c3be129d6aa27d5e",
+        "namingo/plexdns": "dev-main#1d488910721fb87353082f5533713e8651868b6d",
+        "phpseclib/phpseclib": "^3.0.50"
+    },
+    "config": {
+        "allow-plugins": {
+            "php-http/discovery": false
+        }
+    }
+}

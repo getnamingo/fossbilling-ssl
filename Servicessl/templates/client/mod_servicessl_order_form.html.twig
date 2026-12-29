@@ -1,13 +1,26 @@
 {{ product_details }}
-{% set ssl_options = guest.servicessl_options({product_id: product.id}) %}
-<p>{% if ssl_options.domain_mode == 'wildcard' %}{{ 'Covers the entered domain and its wildcard subdomains.'|trans }}
-{% elseif ssl_options.domain_mode == 'www' %}{{ 'Covers the entered domain and its www hostname.'|trans }}
-{% else %}{{ 'Covers the entered domain only.'|trans }}{% endif %}</p>
-{% if ssl_options.emulated %}<div class="alert alert-warning">{{ 'Simulation product: no certificates will be issued.'|trans }}</div>
-{% elseif ssl_options.environment == 'staging' %}<div class="alert alert-warning">{{ 'Testing product: certificates are not trusted by browsers.'|trans }}</div>{% endif %}
-<div class="mb-3">
-    <label class="form-label" for="ssl-domain-name">{{ 'Domain for this SSL subscription'|trans }}</label>
-    <input class="form-control" type="text" id="ssl-domain-name" name="domain_name" placeholder="example.com" maxlength="253" required autocomplete="off" autocapitalize="off">
-    <div class="form-text">{{ 'Enter the domain without https://, a path or a wildcard. After activation, download the ACME setup file for your server.'|trans }}</div>
+{% set zones = client ? client.servicessl_zones({}) : [] %}
+<div class="mt-4 mb-3">
+    {% if not client %}
+        <div class="alert alert-info"><a href="{{ 'login'|url }}" target="_top">{{ 'Sign in'|trans }}</a> {{ 'to choose a domain from your DNS Hosting services.'|trans }}</div>
+    {% elseif zones is empty %}
+        <div class="alert alert-info">{{ 'You need an active DNS Hosting service first.'|trans }}
+            <a href="{{ 'order'|url }}" target="_top">{{ 'Order DNS Hosting'|trans }}</a>
+        </div>
+    {% else %}
+        <label for="ssl-zone" class="form-label fw-semibold">{{ 'Domain'|trans }}</label>
+        <select id="ssl-zone" class="form-select" name="domain_name" required>
+        {% for domain in zones %}<option value="{{ domain|e('html_attr') }}">{{ domain }}</option>{% endfor %}
+        </select>
+        <div class="form-text">{{ 'Domain missing?'|trans }} <a href="{{ 'order'|url }}" target="_top">{{ 'Order DNS Hosting first'|trans }}</a></div>
+        <label class="form-check mt-3">
+            <input type="checkbox" class="form-check-input" name="wildcard" value="1">
+            <span class="form-check-label">{{ 'Include a wildcard for first-level subdomains'|trans }}</span>
+        </label>
+        <p class="form-text mb-0">{{ 'After activation, open the SSL service to generate a key or upload your CSR. You install the certificate on your server.'|trans }}</p>
+    {% endif %}
 </div>
-<input type="hidden" name="id" value="{{ product.id }}"><input type="hidden" name="quantity" value="1">
+{% if zones is empty %}
+<script>document.currentScript.closest('form')?.addEventListener('submit',e=>{e.preventDefault();e.stopImmediatePropagation()},true);</script>
+<style>form:has(.ssl-unavailable) #config-next{display:none}</style><span hidden class="ssl-unavailable"></span>
+{% endif %}
